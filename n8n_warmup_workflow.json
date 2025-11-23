@@ -1,0 +1,215 @@
+{
+    "name": "Email Warmup from GitHub",
+    "nodes": [
+        {
+            "parameters": {
+                "rule": {
+                    "interval": [
+                        {
+                            "field": "cronExpression",
+                            "expression": "0 9 * * *"
+                        }
+                    ]
+                }
+            },
+            "id": "schedule-trigger",
+            "name": "Schedule Trigger",
+            "type": "n8n-nodes-base.scheduleTrigger",
+            "typeVersion": 1.1,
+            "position": [
+                220,
+                240
+            ]
+        },
+        {
+            "parameters": {
+                "authentication": "oAuth2",
+                "resource": "file",
+                "operation": "get",
+                "owner": "YOUR_GITHUB_USERNAME",
+                "repository": "YOUR_REPO_NAME",
+                "filePath": "leads.json"
+            },
+            "id": "github-read",
+            "name": "GitHub Read",
+            "type": "n8n-nodes-base.github",
+            "typeVersion": 1,
+            "position": [
+                440,
+                240
+            ],
+            "credentials": {
+                "githubOAuth2Api": {
+                    "id": "YOUR_CREDENTIAL_ID",
+                    "name": "GitHub account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "jsCode": "const leads = JSON.parse($input.first().json.content);\nconst BATCH_SIZE = 50;\nlet count = 0;\nconst leadsToSend = [];\n\n// Iterate and mark leads as sent\nfor (let lead of leads) {\n  if (lead.status === 'pending' && count < BATCH_SIZE) {\n    lead.status = 'sent';\n    lead.sentAt = new Date().toISOString();\n    leadsToSend.push(lead);\n    count++;\n  }\n}\n\n// Return data for two branches\nreturn [\n  // Output 1: Updated File Content (for GitHub)\n  [{ json: { content: JSON.stringify(leads, null, 2), sha: $input.first().json.sha } }],\n  // Output 2: Leads to Email (for Email Node)\n  leadsToSend.map(lead => ({ json: lead }))\n];"
+            },
+            "id": "process-leads",
+            "name": "Process Leads",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                660,
+                240
+            ]
+        },
+        {
+            "parameters": {
+                "authentication": "oAuth2",
+                "resource": "file",
+                "operation": "edit",
+                "owner": "YOUR_GITHUB_USERNAME",
+                "repository": "YOUR_REPO_NAME",
+                "filePath": "leads.json",
+                "fileContent": "={{ $json.content }}",
+                "sha": "={{ $json.sha }}",
+                "commitMessage": "Update lead status [n8n-bot]"
+            },
+            "id": "github-update",
+            "name": "GitHub Update",
+            "type": "n8n-nodes-base.github",
+            "typeVersion": 1,
+            "position": [
+                900,
+                100
+            ],
+            "credentials": {
+                "githubOAuth2Api": {
+                    "id": "YOUR_CREDENTIAL_ID",
+                    "name": "GitHub account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "batchSize": 1,
+                "options": {}
+            },
+            "id": "split-batches",
+            "name": "Split In Batches",
+            "type": "n8n-nodes-base.splitInBatches",
+            "typeVersion": 3,
+            "position": [
+                900,
+                380
+            ]
+        },
+        {
+            "parameters": {
+                "amount": 10,
+                "unit": "seconds"
+            },
+            "id": "wait",
+            "name": "Random Wait",
+            "type": "n8n-nodes-base.wait",
+            "typeVersion": 1,
+            "position": [
+                1120,
+                380
+            ],
+            "notes": "Basic wait to avoid burst limits. For advanced warmup, increase this."
+        },
+        {
+            "parameters": {
+                "resource": "message",
+                "subject": "Hello {{ $json.name }}",
+                "message": "Hi {{ $json.name }},\n\nJust wanted to reach out regarding {{ $json.company }}.\n\nBest,\nMe",
+                "toEmail": "={{ $json.email }}"
+            },
+            "id": "gmail-send",
+            "name": "Gmail",
+            "type": "n8n-nodes-base.gmail",
+            "typeVersion": 2.1,
+            "position": [
+                1340,
+                380
+            ],
+            "credentials": {
+                "gmailOAuth2": {
+                    "id": "YOUR_GMAIL_CREDENTIAL_ID",
+                    "name": "Gmail account"
+                }
+            }
+        }
+    ],
+    "connections": {
+        "Schedule Trigger": {
+            "main": [
+                [
+                    {
+                        "node": "GitHub Read",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "GitHub Read": {
+            "main": [
+                [
+                    {
+                        "node": "Process Leads",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Process Leads": {
+            "main": [
+                [
+                    {
+                        "node": "GitHub Update",
+                        "type": "main",
+                        "index": 0
+                    }
+                ],
+                [
+                    {
+                        "node": "Split In Batches",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Split In Batches": {
+            "main": [
+                [
+                    {
+                        "node": "Random Wait",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Random Wait": {
+            "main": [
+                [
+                    {
+                        "node": "Gmail",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Gmail": {
+            "main": [
+                [
+                    {
+                        "node": "Split In Batches",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    }
+}
